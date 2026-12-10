@@ -45,6 +45,15 @@ export default function AuthForm() {
           password,
         });
         if (signUpError) throw signUpError;
+        // With email confirmation on, signUp returns the user but NO
+        // session until they click the link in the email. Check the
+        // session, not the user: without a session the profile insert
+        // below runs with no auth.uid(), RLS rejects it, and the user
+        // sees an error instead of "check your email".
+        if (!data.session) {
+          setNotice("Check your email to confirm your account, then log in.");
+          return;
+        }
         const newUser = data.user;
         if (!newUser) {
           setNotice("Check your email to confirm your account, then log in.");
