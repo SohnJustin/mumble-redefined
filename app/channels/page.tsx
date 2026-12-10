@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase/client";
-import { canAccessChannel, validateChannelName } from "@/lib/supabase/helpers";
+import { canAccessChannel, isUniqueViolation, readableErrorMessage, validateChannelName } from "@/lib/supabase/helpers";
 import type { Channel, ChannelMember } from "@/lib/supabase/types";
 import { useAuth } from "@/components/AuthProvider";
 import SetupNotice from "@/components/SetupNotice";
@@ -74,7 +74,7 @@ export default function ChannelsPage() {
       setNotice(`Channel #${name.trim()} created.`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the channel.");
+      setError(readableErrorMessage(err, "Could not create the channel."));
     } finally {
       setBusy(false);
     }
@@ -88,7 +88,15 @@ export default function ChannelsPage() {
       .from("channel_members")
       .insert({ channel_id: channelId, user_id: user.id, role: "member" });
     if (joinError) {
-      setError(joinError.message);
+      // A unique violation means the membership row already exists —
+      // e.g. the channel creator is inserted as owner at creation
+      // time. That is "already a member", not a failure: reload and
+      // show the channel as joined instead of an error.
+      if (isUniqueViolation(joinError)) {
+        await load();
+        return;
+      }
+      setError(readableErrorMessage(joinError, "Could not join the channel."));
       return;
     }
     await load();

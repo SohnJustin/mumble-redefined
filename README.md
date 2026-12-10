@@ -51,10 +51,11 @@ of chat. To go live:
    (free tier is enough).
 2. **Apply the schema.** In the Supabase dashboard, open the **SQL
    Editor**, paste the contents of
-   `supabase/migrations/0001_init.sql`, and press **Run**. This creates
-   the `profiles`, `channels`, `channel_members`, `messages`,
-   `dm_conversations`, and `dm_messages` tables and enables Row Level
-   Security on every table.
+   `supabase/migrations/0001_init.sql`, and press **Run**. Then do the
+   same for `supabase/migrations/0002_channel_member_rls.sql` (it must
+   run after 0001). Together they create the `profiles`, `channels`,
+   `channel_members`, `messages`, `dm_conversations`, and `dm_messages`
+   tables and enable Row Level Security on every table.
 3. **Enable Realtime for messages.** In the dashboard go to
    **Database → Replication** and turn on Realtime for the `messages`
    and `dm_messages` tables (or run the commented-out
@@ -113,6 +114,14 @@ the button via `canDeleteChannel()` in `lib/supabase/helpers.ts`, but
 the database is the real enforcer — a tampered client still gets its
 `DELETE` rejected by Postgres).
 
+One subtlety, fixed in `0002_channel_member_rls.sql`: the membership
+check must not query `channel_members` from inside its own `SELECT`
+policy — Postgres applies the same policy to that inner query, so it
+can never see a row and members become invisible to themselves. The
+check lives in a `SECURITY DEFINER` helper,
+`public.is_channel_member()`, which runs as postgres and bypasses RLS
+for that one lookup, and the policies call the helper instead.
+
 ## Project structure
 
 ```
@@ -137,6 +146,7 @@ lib/supabase/
   helpers.ts             Pure helpers: ownership, validation, timestamps
 supabase/migrations/
   0001_init.sql          Tables, indexes, RLS policies
+  0002_channel_member_rls.sql  Membership RLS fix (SECURITY DEFINER helper)
 public/
   manifest.webmanifest   PWA manifest
   icons/                 App icons (SVG + generated PNGs)
