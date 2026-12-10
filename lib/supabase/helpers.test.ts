@@ -6,8 +6,10 @@ import {
   findDmConversation,
   formatMessageTime,
   isDmParticipant,
+  isUniqueViolation,
   normalizeUsername,
   otherDmParticipant,
+  readableErrorMessage,
   sortMessagesOldestFirst,
   validateChannelName,
   validateMessageContent,
@@ -142,6 +144,67 @@ describe("displayNameFor", () => {
     expect(displayNameFor({ display_name: "  ", username: "justin" })).toBe("@justin");
     expect(displayNameFor({ display_name: null, username: "justin" })).toBe("@justin");
     expect(displayNameFor(null)).toBe("Unknown user");
+  });
+});
+
+describe("isUniqueViolation — 23505 means the row already exists", () => {
+  it("detects a Postgres unique-violation error", () => {
+    expect(isUniqueViolation({ code: "23505" })).toBe(true);
+    expect(
+      isUniqueViolation({
+        message: 'duplicate key value violates unique constraint "channel_members_pkey"',
+        code: "23505",
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects other error codes and non-error values", () => {
+    expect(isUniqueViolation({ code: "42501" })).toBe(false);
+    expect(isUniqueViolation({ code: "PGRST205" })).toBe(false);
+    expect(isUniqueViolation(new Error("something broke"))).toBe(false);
+    expect(isUniqueViolation("23505")).toBe(false);
+    expect(isUniqueViolation(null)).toBe(false);
+    expect(isUniqueViolation(undefined)).toBe(false);
+  });
+});
+
+describe("readableErrorMessage — show the real reason, not a bare fallback", () => {
+  it("shows a plain Error's message", () => {
+    expect(readableErrorMessage(new Error("new row violates RLS"), "Could not create.")).toBe(
+      "new row violates RLS",
+    );
+  });
+
+  it("includes the Postgres code and details when present", () => {
+    const err = {
+      message: "Could not find the table 'public.channels' in the schema cache",
+      code: "PGRST205",
+      details: null,
+      hint: null,
+    };
+    expect(readableErrorMessage(err, "Could not create.")).toBe(
+      "Could not find the table 'public.channels' in the schema cache [PGRST205]",
+    );
+    const withDetails = {
+      message: 'duplicate key value violates unique constraint "channel_members_pkey"',
+      code: "23505",
+      details: "Key (channel_id, user_id)=(x, y) already exists.",
+    };
+    expect(readableErrorMessage(withDetails, "Could not join.")).toContain("23505");
+    expect(readableErrorMessage(withDetails, "Could not join.")).toContain("already exists");
+  });
+
+  it("falls back gracefully when the value carries no detail", () => {
+    expect(readableErrorMessage(null, "Could not create.")).toBe("Could not create.");
+    expect(readableErrorMessage(undefined, "Could not create.")).toBe("Could not create.");
+    expect(readableErrorMessage(new Error("   "), "Could not create.")).toBe("Could not create.");
+  });
+
+  it("stringifies a non-Error value instead of swallowing it", () => {
+    expect(readableErrorMessage("weird failure", "Could not create.")).toBe(
+      "Could not create. (weird failure)",
+    );
+    expect(readableErrorMessage({ code: "23505" }, "Could not join.")).toContain("23505");
   });
 });
 

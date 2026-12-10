@@ -124,3 +124,60 @@ export function sortMessagesOldestFirst<T extends { created_at: string; id: stri
     return diff !== 0 ? diff : a.id.localeCompare(b.id);
   });
 }
+
+/**
+ * True when a Supabase/Postgres error is a unique-constraint violation
+ * (code 23505) — i.e. the row already exists. Callers use this to
+ * treat "already a member" as success instead of an error: creating a
+ * channel inserts the creator as owner, so joining it again is not a
+ * failure, it just means the membership row is already there.
+ */
+export function isUniqueViolation(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "23505"
+  );
+}
+
+type ErrorLike = {
+  message?: unknown;
+  code?: unknown;
+  details?: unknown;
+  hint?: unknown;
+};
+
+/**
+ * A human-readable message for a thrown/caught value. Supabase errors
+ * carry `message`, `code`, and `details` — show all of them so the
+ * real reason is visible (e.g. "Could not find the table
+ * 'public.channels' [PGRST205]"), instead of a bare generic fallback
+ * that hides the cause. When the value carries no detail at all, the
+ * fallback is used; a non-Error value is stringified so its content
+ * is still visible rather than swallowed.
+ */
+export function readableErrorMessage(err: unknown, fallback: string): string {
+  const asError = (err ?? {}) as ErrorLike;
+  const message =
+    typeof asError.message === "string" ? asError.message.trim() : "";
+  const code = typeof asError.code === "string" ? asError.code.trim() : "";
+  const details =
+    typeof asError.details === "string" ? asError.details.trim() : "";
+  if (!message && !code && !details) {
+    if (err !== null && err !== undefined) {
+      try {
+        const raw = typeof err === "string" ? err : JSON.stringify(err);
+        // JSON.stringify of an Error is "{}" — no information, so fall
+        // through to the plain fallback instead of showing "({})".
+        if (raw && raw !== "{}") return `${fallback} (${raw})`;
+      } catch {
+        // JSON.stringify can throw on circular values; fall through.
+      }
+    }
+    return fallback;
+  }
+  const parts = [message || fallback];
+  if (code) parts.push(`[${code}]`);
+  if (details) parts.push(details);
+  return parts.join(" ");
+}
